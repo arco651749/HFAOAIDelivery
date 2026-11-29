@@ -92,6 +92,17 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "白話檢測需求說明（當 mark_ready=true 時必填）",
                 },
+                "deployment_target": {
+                    "type": "object",
+                    "description": "選填目標部署環境與交付形式（當 mark_ready=true 時寫入 READY.json）",
+                    "properties": {
+                        "os": {"type": "string", "description": "作業系統，如 Windows (x64) / Linux (x64) / Linux ARM"},
+                        "compute": {"type": "string", "description": "運算硬體，如 純 CPU / GPU 加速 / 不限"},
+                        "language": {"type": "string", "description": "呼叫語言，如 C# / C / C++ / Python / LabVIEW / 不限"},
+                        "delivery_format": {"type": "string", "description": "交付形式，如 DLL / .so / 獨立桌面程式 EXE / HTTP Server / Watchdog"},
+                        "note": {"type": "string", "description": "客戶部署環境補充說明（如 PLC/Modbus/Docker/斷網等）"},
+                    },
+                },
                 "project_id": {"type": "string", "description": "專案帳號（Header 未提供時填寫）"},
                 "password": {"type": "string", "description": "專案密碼（Header 未提供時填寫）"},
             },
@@ -321,7 +332,18 @@ def create_mcp_router(app_mod: Any) -> APIRouter:
             ready_msg = ""
             if bool(args.get("mark_ready", False)):
                 req_text = str(args.get("requirements") or "").strip()
-                ready_msg = app_mod.notify_ready(pid, req_text)
+                dt = args.get("deployment_target") or {}
+                if not isinstance(dt, dict):
+                    dt = {}
+                ready_msg = app_mod.notify_ready(
+                    pid,
+                    req_text,
+                    deploy_os=str(dt.get("os") or ""),
+                    deploy_compute=str(dt.get("compute") or ""),
+                    deploy_lang=str(dt.get("language") or ""),
+                    deploy_format=str(dt.get("delivery_format") or ""),
+                    deploy_note=str(dt.get("note") or ""),
+                )
                 if ready_msg.startswith("⚠️"):
                     return {
                         "content": [

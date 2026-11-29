@@ -42,8 +42,9 @@ projects/<客戶名稱>-<客戶專案>/
 
 ## 1. 內部影像觀察、疑問整理與執行細則（僅內部與導演可見）
 
-### 1.1 客戶原始需求摘要
-（摘錄自 data/READY.json 的 client_requirements）
+### 1.1 客戶原始需求與目標部署環境摘要
+- **檢測需求**：（摘錄自 `data/READY.json` 的 `client_requirements`）
+- **目標部署環境 (`deployment_target`)**：作業系統 (`os`)、運算硬體 (`compute`)、呼叫語言 (`language`)、交付形式 (`delivery_format`)、客戶補充說明 (`note`)；若任一項為「尚未確定」，須於 `1.3` 評估是否於分頁二 Q&A 向客戶確認。
 
 ### 1.2 訓練樣本盤點、光學品質與物理風險評估
 - **樣本路徑與數量**：`data/raw/<類別>/<YYYY-MM-DD>/` 共 X 張
@@ -57,6 +58,7 @@ projects/<客戶名稱>-<客戶專案>/
 
 ### 1.4 技術路線可行性、建議執行細則與驗收指標
 - **可行性評級與技術路線**：`可行` / `附條件可行（需補樣本或調光）` / `建議先改善光學硬體`；明確分流對應架構（純 CV 亞像素卡尺量測 / `zxing-cpp` 讀碼 / 監督式 YOLO ONNX / 兩階段規則+AI / 3D 需求警示）
+- **目標交付環境與封裝路線**：對齊 `deployment_target` 明確載明 OS（Windows/Linux/ARM）、運算加速（OpenCV 5.1 CPU 單檔 vs LiteRT FP16 GPU 免 CUDA）、呼叫介面（C/C++/C#/Python/LabVIEW）與交付形態（DLL/`.so`、獨立 EXE 綠色版、HTTP REST/Docker Server 或 Watchdog）
 - **辨識任務類型**：二分類 OK/NG、多類別定位計數、精密量測或讀碼
 - **圖面標註樣式與輸出內容**：框體/中心點/文字格式
 - **整批 Excel 報表欄位定義**（`REPORT_HEADERS`）
@@ -129,7 +131,7 @@ projects/<客戶名稱>-<客戶專案>/
 ## 四、 標準作業步驟
 
 ### Step 1：接收樣本與客戶原始需求
-1. 讀取 `projects\<客戶名稱>-<客戶專案>\data\READY.json`（取得 `client_requirements`、`repo_id` 與樣本數）。
+1. 讀取 `projects\<客戶名稱>-<客戶專案>\data\READY.json`（取得 `client_requirements`、`deployment_target`、`repo_id` 與樣本數）。
 2. 盤點 `projects\<客戶名稱>-<客戶專案>\data\raw\` 下所有日期與類別子目錄之圖片。
 3. 若 `projects_registry.json` 該專案設有非空之 `hf_repo_id` 且本機缺圖，再使用 `huggingface_hub.snapshot_download` 補齊；本機隔離模式（`repo_id` 為 `(local-only)`）則直接使用本機檔案。
 

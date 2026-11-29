@@ -51,7 +51,7 @@ projects/<客戶名稱>-<客戶專案>/
 
 ## 三、 跨語言標準函式庫白名單與「OpenCV 5.1 單一核心」原生 DLL 封裝規範
 
-本平台採 **「OpenCV 5.1 大一統架構（影像處理 + AI 推論共用同一套 `cv::dnn` 引擎）」**：線上開發與盲測用 Python（極速迭代），結案交付 1:1 轉譯為**單一原生 C++ DLL（零安裝、跨語言呼叫、0 數值漂移）**。
+本平台採 **「OpenCV 5.1 大一統架構（影像處理 + AI 推論共用同一套 `cv::dnn` 引擎）」**：線上開發與盲測一律用 Python（極速迭代），結案交付則依 `ANALYST.md` 定案之客戶目標部署環境（`deployment_target`：Windows/Linux/ARM、CPU/GPU、C/C++/C#/Python/LabVIEW、單檔 DLL/`.so` / 獨立 EXE 綠色版 / 本機 HTTP REST/Docker Server / Watchdog）精準封裝對應交付物（0 數值漂移）。
 
 ### 3.1 各語言標準函式庫白名單
 

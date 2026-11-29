@@ -53,6 +53,35 @@ STATIC_ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
 
+# 分頁一：目標部署環境與交付形式選項
+DEPLOY_OS_CHOICES = [
+    "Windows (x64)",
+    "Linux (x64)",
+    "Linux ARM (Jetson / 邊緣裝置)",
+    "尚未確定，由顧問建議",
+]
+DEPLOY_COMPUTE_CHOICES = [
+    "不限，依速度與成本建議",
+    "純 CPU（免顯卡，~35ms）",
+    "GPU 加速（免裝 CUDA，~10ms，適用 NVIDIA/AMD/Intel）",
+]
+DEPLOY_LANG_CHOICES = [
+    "不限（獨立程式或 API）",
+    "C# (.NET)",
+    "C / C++",
+    "Python",
+    "LabVIEW",
+    "其他（請於下方補充說明）",
+]
+DEPLOY_FORMAT_CHOICES = [
+    "尚未確定，由顧問建議",
+    "動態函式庫 (DLL / .so) — 嵌入既有產線機台程式",
+    "獨立桌面應用程式 (EXE / 離線綠色版) — 免寫程式直接用",
+    "本機 / 區域網路 Server (HTTP REST API / Docker / MCP)",
+    "資料夾監控服務 (Watchdog) — 存圖自動辨識與產報表",
+    "其他（請於下方補充說明）",
+]
+
 # 全系統統一 10 種狀態（與 AI_MANAGER_SOP.md 100% 對齊）
 STAGE_LABELS = {
     "WAITING_UPLOAD": "等待客戶上傳訓練樣本與需求",
@@ -231,9 +260,40 @@ def _sanitize_id(s: str) -> str:
     return re.sub(r"[^\w\u4e00-\u9fff\-]", "", (s or "").strip())
 
 
+def _load_ready_defaults(project_id: str) -> tuple[str, str, str, str, str, str]:
+    """若專案已有 READY.json，登入時自動帶回上次填寫的需求與目標部署環境設定。"""
+    default_os = DEPLOY_OS_CHOICES[0]
+    default_compute = DEPLOY_COMPUTE_CHOICES[0]
+    default_lang = DEPLOY_LANG_CHOICES[0]
+    default_fmt = DEPLOY_FORMAT_CHOICES[0]
+    ready_path = _project_paths(project_id)["data"] / "READY.json"
+    if not ready_path.exists():
+        return "", default_os, default_compute, default_lang, default_fmt, ""
+    try:
+        data = json.loads(ready_path.read_text(encoding="utf-8"))
+    except Exception:
+        return "", default_os, default_compute, default_lang, default_fmt, ""
+    req_text = str(data.get("client_requirements") or "")
+    dt = data.get("deployment_target") or {}
+    os_val = dt.get("os") if dt.get("os") in DEPLOY_OS_CHOICES else default_os
+    comp_val = dt.get("compute") if dt.get("compute") in DEPLOY_COMPUTE_CHOICES else default_compute
+    lang_val = dt.get("language") if dt.get("language") in DEPLOY_LANG_CHOICES else default_lang
+    fmt_val = dt.get("delivery_format") if dt.get("delivery_format") in DEPLOY_FORMAT_CHOICES else default_fmt
+    note_val = str(dt.get("note") or "")
+    return req_text, os_val, comp_val, lang_val, fmt_val, note_val
+
+
 def handle_login(project_id: str, password: str):
     pid = (project_id or "").strip()
     pw = (password or "").strip()
+    empty_ready = (
+        "",
+        DEPLOY_OS_CHOICES[0],
+        DEPLOY_COMPUTE_CHOICES[0],
+        DEPLOY_LANG_CHOICES[0],
+        DEPLOY_FORMAT_CHOICES[0],
+        "",
+    )
     if not pid or not pw:
         return (
             None,
@@ -244,6 +304,7 @@ def handle_login(project_id: str, password: str):
             "",
             "",
             "",
+            *empty_ready,
         )
 
     reg = _load_registry()
@@ -257,6 +318,7 @@ def handle_login(project_id: str, password: str):
             "",
             "",
             "",
+            *empty_ready,
         )
 
     if reg[pid].get("password") != pw:
@@ -269,6 +331,7 @@ def handle_login(project_id: str, password: str):
             "",
             "",
             "",
+            *empty_ready,
         )
 
     hf_repo = reg[pid].get("hf_repo_id", "").strip()
@@ -279,6 +342,7 @@ def handle_login(project_id: str, password: str):
     )
     q_md, log_md = _load_discuss_views(pid)
     banner_md = _get_blind_test_banner(pid)
+    ready_vals = _load_ready_defaults(pid)
     return (
         pid,
         "",
@@ -288,6 +352,7 @@ def handle_login(project_id: str, password: str):
         q_md,
         log_md,
         banner_md,
+        *ready_vals,
     )
 
 
@@ -382,7 +447,15 @@ def upload_samples(project_id: str | None, label_choice: str, files) -> str:
     return f"✅ 成功接收 **{len(saved)}** 張 **{category}** 樣本圖。\n\n- 狀態：{sync_msg}"
 
 
-def notify_ready(project_id: str | None, requirements_text: str) -> str:
+def notify_ready(
+    project_id: str | None,
+    requirements_text: str,
+    deploy_os: str = "",
+    deploy_compute: str = "",
+    deploy_lang: str = "",
+    deploy_format: str = "",
+    deploy_note: str = "",
+) -> str:
     if not project_id:
         return "⚠️ 請先登入專案帳號。"
     req_clean = (requirements_text or "").strip()
@@ -396,12 +469,21 @@ def notify_ready(project_id: str | None, requirements_text: str) -> str:
     if ok_count + ng_count + auto_count == 0:
         return "⚠️ 目前尚未偵測到任何已上傳的樣本圖片，請先按「⬆️ 開始上傳樣本」成功接收圖片後再通知分析師。"
 
+    deployment_target = {
+        "os": (deploy_os or DEPLOY_OS_CHOICES[0]).strip(),
+        "compute": (deploy_compute or DEPLOY_COMPUTE_CHOICES[0]).strip(),
+        "language": (deploy_lang or DEPLOY_LANG_CHOICES[0]).strip(),
+        "delivery_format": (deploy_format or DEPLOY_FORMAT_CHOICES[0]).strip(),
+        "note": (deploy_note or "").strip(),
+    }
+
     api, hf_repo = _get_project_hf(project_id)
     payload = {
         "status": "READY",
         "project_id": project_id,
         "repo_id": hf_repo or "(local-only)",
         "client_requirements": req_clean,
+        "deployment_target": deployment_target,
         "local_ok_count": ok_count,
         "local_ng_count": ng_count,
         "local_auto_count": auto_count,
@@ -416,8 +498,17 @@ def notify_ready(project_id: str | None, requirements_text: str) -> str:
         _update_state(
             project_id,
             "UPLOADED",
-            note=f"客戶已上傳樣本（OK:{ok_count}/NG:{ng_count}/Auto:{auto_count}）並提交檢測需求",
+            note=(
+                f"客戶已上傳樣本（OK:{ok_count}/NG:{ng_count}/Auto:{auto_count}）並提交需求"
+                f"（目標環境：{deployment_target['os']} / {deployment_target['language']} / {deployment_target['delivery_format']}）"
+            ),
         )
+
+    env_summary = (
+        f"\n- **目標部署環境**：`{deployment_target['os']}` ｜ `{deployment_target['compute']}` ｜ "
+        f"`{deployment_target['language']}` ｜ `{deployment_target['delivery_format']}`"
+        + (f"\n- **環境補充說明**：{deployment_target['note']}" if deployment_target["note"] else "")
+    )
 
     if api and hf_repo:
         try:
@@ -428,11 +519,11 @@ def notify_ready(project_id: str | None, requirements_text: str) -> str:
                 repo_type="dataset",
                 commit_message="Mark dataset READY for training with client requirements",
             )
-            return f"📩 已寫入 `READY.json`（含檢測需求說明）並通知分析師！（OK {ok_count} 張 / NG {ng_count} 張 / Auto {auto_count} 張）"
+            return f"📩 已寫入 `READY.json`（含檢測需求與目標部署環境）並通知分析師！（OK {ok_count} 張 / NG {ng_count} 張 / Auto {auto_count} 張）{env_summary}"
         except Exception as e:
             return f"⚠️ 本機已產生 `READY.json`，但上傳 HF 失敗：{e}"
 
-    return f"📩 已在本機產生 `READY.json`（含檢測需求說明）並通知分析師！（OK {ok_count} 張 / NG {ng_count} 張 / Auto {auto_count} 張）"
+    return f"📩 已在本機產生 `READY.json`（含檢測需求與目標部署環境）並通知分析師！（OK {ok_count} 張 / NG {ng_count} 張 / Auto {auto_count} 張）{env_summary}"
 
 
 # === 分頁二：需求討論與問答確認 (統一讀寫 ANALYST/ANALYST.md) ===
@@ -987,7 +1078,7 @@ HELP_GUIDE_MD = """
 | 步驟 | 操作位置 | 您需要做的事 | 系統與團隊會做什麼 |
 | :---: | :--- | :--- | :--- |
 | **1. 申請開案** | 首頁右側「線上申請帳號」 | 填寫 **客戶名稱、專案名稱、聯絡 Email** 並送出申請 | 審核開通後產生專屬帳號（`<客戶名稱>-<客戶專案>`）與獨立密碼，寄送至您的信箱（資料 100% 獨立隔離） |
-| **2. 上傳樣本** | 登入 ➔ **分頁一：訓練樣本上傳區** | 選擇樣本分類（多類別或依檔名分類請選 **Auto**；良品/瑕疵請選 **OK / NG**），拖入圖片或 `.zip` 壓縮檔，**填寫白話「檢測需求說明」** 後點「**開始上傳樣本**」➔「**我已全部上傳完畢，通知分析師**」 | 系統自動解壓歸檔並觸發系統分析師逐張檢視影像特徵（光源、反光、尺度、瑕疵邊界） |
+| **2. 上傳樣本** | 登入 ➔ **分頁一：訓練樣本上傳區** | 選擇樣本分類（多類別或依檔名分類請選 **Auto**；良品/瑕疵請選 **OK / NG**），拖入圖片或 `.zip` 壓縮檔，**選擇目標部署環境（OS / 硬體 / 語言 / 交付形式）並填寫白話「檢測需求說明」** 後點「**開始上傳樣本**」➔「**我已全部上傳完畢，通知分析師**」 | 系統自動解壓歸檔並觸發系統分析師逐張檢視影像特徵（光源、反光、尺度、瑕疵邊界）並規劃對應交付環境 |
 | **3. 需求確認** | **分頁二：需求討論與問答確認區 (Discuss)** | 收到通知後點「**重新整理**」檢視分析師提出的開工前確認問題，於下方文字框回覆（可夾帶補充圖片/PDF/Excel/ZIP），點「**送出回覆並通知分析師**」 | 確認所有判定規則、座標與 Excel 報表欄位後定案規格，立即交由演算法工程師訓練與驗證模型 |
 | **4. 線上盲測** | **分頁三：線上盲測驗收區** | 收到演算法上線通知後點「**刷新部署狀態**」解鎖：<br>• **模式 A（單張診斷）**：拖入單張圖即時看標註框、座標與耗時<br>• **模式 B（整批盲測）**：上傳多張圖或 `.zip` 一鍵掃描並下載 **Excel 報表 (`.xlsx`)** | 演算法部署於雲端即時推論；所有盲測圖與報表皆依日期獨立存檔於您的專屬空間 |
 | **5. 錯判回饋 & 交付** | **分頁三 ➔ 模式 A 下方** | 若發現單張判錯，填寫正確結果與說明並點「**⚠️ 這張判錯了，回報修正**」 | 錯判圖與說明自動進入強化修正佇列，升版（`v1.1` / `v1.2`）後通知複測；驗收滿意即可選擇離線綠色版、產線 Watchdog 或獨立雲端交付 |
@@ -1221,6 +1312,34 @@ with gr.Blocks(title="MetaVision AOI 全自動視覺檢測平台") as demo:
                     file_count="multiple",
                     file_types=["image", ".zip"],
                 )
+                gr.Markdown("### ⚙️ 目標部署環境與交付形式（供分析師與工程師規劃最終產線交付）")
+                with gr.Row():
+                    deploy_os = gr.Dropdown(
+                        choices=DEPLOY_OS_CHOICES,
+                        value=DEPLOY_OS_CHOICES[0],
+                        label="作業系統 (OS)",
+                    )
+                    deploy_compute = gr.Dropdown(
+                        choices=DEPLOY_COMPUTE_CHOICES,
+                        value=DEPLOY_COMPUTE_CHOICES[0],
+                        label="運算硬體 (Compute)",
+                    )
+                with gr.Row():
+                    deploy_lang = gr.Dropdown(
+                        choices=DEPLOY_LANG_CHOICES,
+                        value=DEPLOY_LANG_CHOICES[0],
+                        label="呼叫語言 (Language)",
+                    )
+                    deploy_format = gr.Dropdown(
+                        choices=DEPLOY_FORMAT_CHOICES,
+                        value=DEPLOY_FORMAT_CHOICES[0],
+                        label="交付形式 (Delivery Format)",
+                    )
+                deploy_note = gr.Textbox(
+                    label="🛠️ 部署環境補充說明（選填：如特定版本、PLC / Socket / Modbus 通訊、Docker、LabVIEW、硬體規格或斷網要求）",
+                    placeholder="例如：工控機為 Windows 10 + i5 無獨顯、完全斷網，需由 C# WinForms 呼叫 DLL 並透過 Modbus TCP 回傳 OK/NG 給 PLC...",
+                    lines=2,
+                )
                 client_req = gr.Textbox(
                     label="📝 檢測需求說明（必填：請用白話說明您想檢測或辨識什麼）",
                     placeholder="例如：這批有 4 種零件（緣墊、大黑軸、小白、小黑軸），請幫我辨識盲測圖中是哪一種零件並標示位置與報表...",
@@ -1238,7 +1357,15 @@ with gr.Blocks(title="MetaVision AOI 全自動視覺檢測平台") as demo:
                 )
                 btn_ready.click(
                     notify_ready,
-                    inputs=[current_project, client_req],
+                    inputs=[
+                        current_project,
+                        client_req,
+                        deploy_os,
+                        deploy_compute,
+                        deploy_lang,
+                        deploy_format,
+                        deploy_note,
+                    ],
                     outputs=upload_status,
                 )
 
@@ -1376,6 +1503,12 @@ with gr.Blocks(title="MetaVision AOI 全自動視覺檢測平台") as demo:
             discuss_questions,
             discuss_log_view,
             blind_banner,
+            client_req,
+            deploy_os,
+            deploy_compute,
+            deploy_lang,
+            deploy_format,
+            deploy_note,
         ],
     )
     btn_logout.click(
