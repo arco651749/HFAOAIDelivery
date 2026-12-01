@@ -321,16 +321,17 @@ extern "C" {
    - **導演 Review 意見與修正紀錄表**（輪次 / 日期 / 導演意見 / 修正項目 / 新版指標）
 4. 將 `- **Status**:` 設為 `` `DIRECTOR_REVIEW` ``，**向 Manager 回報**進入初審與人類導演 Review。
 
-### Step 4：部署上線與健康檢查（僅在 Manager 轉達導演核准後執行）
+### Step 4：部署上線與端到端健康檢查（僅在 Manager 轉達導演核准後執行）
 1. 將驗證通過的 `CODER/detector_dev.py` 原子覆蓋為 `CODER/detector.py`（並做一次 `python -m py_compile` 與介面回傳型別快測）。
 2. **多專案共用入口不任意重啟原則**：
    - `app.py` 支援依 `mtime_ns` 自動熱載入 `CODER/detector.py`，**只修改 `detector.py` 時不可隨意重啟 `app.py`**（避免中斷其他同時在線客戶）。
-   - 先檢查 `curl.exe -s -I --max-time 5 http://localhost:8088`；**僅當 `app.py` 尚未啟動或修改了 `app.py` 本身時**，才於工作區根目錄啟動：
-     ```powershell
-     python d:\AntiGravity\HFAOAIDelivery\app.py
-     ```
-   - 確認 `http://localhost:8088` 與 `https://www.metavisionsystems.com` 均回應 `200 OK`。
-3. 將 `CODER/CODER.md` 標頭更新為 `- **Status**: \`DEPLOYED\``，**向 Manager 回報**由 Manager 更新 `STATE.json`（`DEPLOYED` 與版本號如 `v1.0`）並通知客戶盲測。
+   - 先檢查 `http://127.0.0.1:8088/mcp`；**僅當 `app.py` 尚未啟動或修改了 `app.py` 本身時**，才於工作區根目錄啟動 `app.py`。
+3. **⚠️ 上線後強制端到端熱載入實測（寄信通知客戶前必做！）**：
+   - 嚴禁只檢查檔案存在就宣告上線！部署覆蓋 `CODER/detector.py` 並切為 `DEPLOYED` 後，**必須**透過運作中的線上 `app.py`（呼叫 `POST http://127.0.0.1:8088/mcp` 的 `aoi_detect_image`）實際送入一張代表性原圖完成推論，確認：
+     - 線上服務確實熱載入到新版 `CODER/detector.py`（未退回預設 Baseline）；
+     - 回傳 `headers`、`row_values`、檢出結果與 QA 實測一致且無 500 報錯；
+     - 實測通過後順手清理該次測試於 `test_uploads/.../mcp/` 產生的單張暫存圖，確認無誤後才寄信通知客戶上線盲測。
+4. 將 `CODER/CODER.md` 標頭更新為 `- **Status**: \`DEPLOYED\``，**向 Manager 回報**由 Manager 更新 `STATE.json`（`DEPLOYED` 與版本號如 `v1.0`）並通知客戶盲測。
 
 ### Step 5：結案打包與交付（收到 Manager 轉達結案指令時執行）
 1. 依客戶選擇的交付方案（參見 [AOI_Delivery_Playbook.md](./AOI_Delivery_Playbook.md) 階段 4）：
