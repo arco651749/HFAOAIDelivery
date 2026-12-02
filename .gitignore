@@ -16,6 +16,7 @@ pending_requests/
 projects/
 data/
 *.zip
+*.pt
 demo_assets/
 test_logs/
 _agy_review_tmp/
