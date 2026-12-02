@@ -118,8 +118,8 @@ $env:HF_TOKEN="<若需同步HF才填>"; python d:\AntiGravity\HFAOAIDelivery\app
     ```
   - **必含欄位**：每則推播皆須清楚標明**客戶名稱與專案名稱**，方便多專案同時進行時一眼辨識。
 - **通知真實外部客戶（官方 `gmail` Plugin CLI —— 鐵則：有進度就主動發信通知客戶！）**：
-  - 已獲導演授權直接寄信通知客戶（使用 `gmail mutate send --md --body-file ...`，收件人取自 `projects_registry.json` 之 `email` 欄位）。
-  - **觸發里程碑（強制）**：① 開通帳密（`WAITING_UPLOAD`）② 分析師發布確認問題（`WAITING_CLIENT_QA`）③ 規格定案開工訓練（`SPEC_FROZEN` → `CODING`）④ 演算法上線／升版開放盲測（`DEPLOYED`）⑤ 專案結案交付（`CLOSED`）。
+  - 已獲導演授權直接寄信通知客戶（一般進度信使用 `gmail mutate send --md --body-file ...`；**上線／升版通知信必須使用 `gmail mutate send-with-attachment --html --body-file ... --file ...`**，收件人取自 `projects_registry.json` 之 `email` 欄位）。
+  - **觸發里程碑（強制）**：① 開通帳密（`WAITING_UPLOAD`）② 分析師發布確認問題（`WAITING_CLIENT_QA`）③ 規格定案開工訓練（`SPEC_FROZEN` → `CODING`）④ 演算法上線／升版開放盲測（`DEPLOYED`，**隨信附 HTML 評估報告與精選代表性標註成果圖**）⑤ 專案結案交付（`CLOSED`）。
 - **系統內部模擬測試 (`aoi_client`)**：直接將網址、帳號、密碼與階段任務透過 Subagent Prompt 或 Desktop Cockpit 傳遞測試。
 
 ### 標準通知文案範本
@@ -132,9 +132,9 @@ $env:HF_TOKEN="<若需同步HF才填>"; python d:\AntiGravity\HFAOAIDelivery\app
 3. **規格定案開工通知**：
    > 主旨：`[MetaVision AOI] <帳號> 規格已確認定案，演算法訓練進行中`
    > 內容：感謝您確認需求細節！規格已正式定案，工程師正進行標註、模型訓練與效能驗證；完成審查上線後我們將第一時間發信通知您進行線上盲測。
-4. **線上盲測開放／升版通知**：
-   > 主旨：`[MetaVision AOI] <帳號> 演算法 <版本號> 已上線，歡迎進行線上盲測`
-   > 內容：請登入 `https://www.metavisionsystems.com` 切換至「分頁三」進行單張診斷或整批盲測並下載 Excel 報表。
+4. **線上盲測開放／升版通知（強制附評估報告＋代表性標註對比圖）**：
+   > 主旨：`[MetaVision AOI] <帳號> 演算法 <版本號> 已上線，歡迎進行線上盲測（附實測評估報告與標註成果圖）`
+   > 內容：以 HTML 表格整理本次實測量化數據（檢出明細、防誤報表現、純 CPU 速度與光學建議），並透過 `gmail mutate send-with-attachment` 隨信挑選 **3～5 張最具代表性、有對比性的標註成果圖**（涵蓋客戶原始上傳圖計算後的成果，以及 OK vs NG／防誤報對比圖，不必全傳），讓客戶免重跑舊圖即可一眼確認品質，並引導登入 `https://www.metavisionsystems.com` 切換至「分頁三」直接以新圖盲測並下載 Excel 報表。
 5. **專案驗收結案通知**：
    > 主旨：`[MetaVision AOI] <帳號> 專案已驗收結案與交付`
    > 內容：感謝合作！最終版本 `<版本號>` 已完成交付封存，若後續有新增料號或優化需求歡迎隨時聯繫。
