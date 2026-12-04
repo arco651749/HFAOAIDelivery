@@ -260,19 +260,36 @@ def _sanitize_id(s: str) -> str:
     return re.sub(r"[^\w\u4e00-\u9fff\-]", "", (s or "").strip())
 
 
-def _load_ready_defaults(project_id: str) -> tuple[str, str, str, str, str, str]:
-    """若專案已有 READY.json，登入時自動帶回上次填寫的需求與目標部署環境設定。"""
+def _count_project_samples(project_id: str) -> tuple[int, int, int]:
+    paths = _project_paths(project_id)
+    ok_c = sum(1 for p in (paths["data"] / "raw" / "OK").rglob("*") if p.is_file())
+    ng_c = sum(1 for p in (paths["data"] / "raw" / "NG").rglob("*") if p.is_file())
+    auto_c = sum(1 for p in (paths["data"] / "raw" / "Auto").rglob("*") if p.is_file())
+    return ok_c, ng_c, auto_c
+
+
+def _sample_summary_md(project_id: str) -> str:
+    ok_c, ng_c, auto_c = _count_project_samples(project_id)
+    tot = ok_c + ng_c + auto_c
+    if tot == 0:
+        return "📂 目前專案尚無已儲存的訓練樣本（請拖入圖片或 `.zip` 後點擊 **「⬆️ 開始上傳樣本」**）。"
+    return f"📦 **目前已儲存樣本總計：{tot} 張**（OK `{ok_c}` 張 ｜ NG `{ng_c}` 張 ｜ Auto `{auto_c}` 張）— 可繼續分批上傳累加，全部完成後再點下方「✅ 我已全部上傳完畢，通知分析師」。"
+
+
+def _load_ready_defaults(project_id: str) -> tuple[str, str, str, str, str, str, str]:
+    """若專案已有 READY.json，登入時自動帶回上次填寫的需求與目標部署環境設定，並顯示目前樣本累計數。"""
     default_os = DEPLOY_OS_CHOICES[0]
     default_compute = DEPLOY_COMPUTE_CHOICES[0]
     default_lang = DEPLOY_LANG_CHOICES[0]
     default_fmt = DEPLOY_FORMAT_CHOICES[0]
+    summary_md = _sample_summary_md(project_id)
     ready_path = _project_paths(project_id)["data"] / "READY.json"
     if not ready_path.exists():
-        return "", default_os, default_compute, default_lang, default_fmt, ""
+        return "", default_os, default_compute, default_lang, default_fmt, "", summary_md
     try:
         data = json.loads(ready_path.read_text(encoding="utf-8"))
     except Exception:
-        return "", default_os, default_compute, default_lang, default_fmt, ""
+        return "", default_os, default_compute, default_lang, default_fmt, "", summary_md
     req_text = str(data.get("client_requirements") or "")
     dt = data.get("deployment_target") or {}
     os_val = dt.get("os") if dt.get("os") in DEPLOY_OS_CHOICES else default_os
@@ -280,7 +297,7 @@ def _load_ready_defaults(project_id: str) -> tuple[str, str, str, str, str, str]
     lang_val = dt.get("language") if dt.get("language") in DEPLOY_LANG_CHOICES else default_lang
     fmt_val = dt.get("delivery_format") if dt.get("delivery_format") in DEPLOY_FORMAT_CHOICES else default_fmt
     note_val = str(dt.get("note") or "")
-    return req_text, os_val, comp_val, lang_val, fmt_val, note_val
+    return req_text, os_val, comp_val, lang_val, fmt_val, note_val, summary_md
 
 
 def handle_login(project_id: str, password: str):
@@ -292,6 +309,7 @@ def handle_login(project_id: str, password: str):
         DEPLOY_COMPUTE_CHOICES[0],
         DEPLOY_LANG_CHOICES[0],
         DEPLOY_FORMAT_CHOICES[0],
+        "",
         "",
     )
     if not pid or not pw:
@@ -408,11 +426,11 @@ def handle_project_request(client_name: str, project_title: str, contact_name: s
 
 
 # === 分頁一：訓練樣本上傳 ===
-def upload_samples(project_id: str | None, label_choice: str, files) -> str:
+def upload_samples(project_id: str | None, label_choice: str, files):
     if not project_id:
-        return "⚠️ 請先登入專案帳號。"
+        return "⚠️ 請先登入專案帳號。", gr.update()
     if not files:
-        return "⚠️ 請先選擇或拖拉圖片 / ZIP 壓縮檔。"
+        return "⚠️ 請先選擇或拖拉圖片 / ZIP 壓縮檔（單次建議 ≤ 80 MB）。", gr.update()
 
     if "Auto" in label_choice:
         category = "Auto"
@@ -427,7 +445,7 @@ def upload_samples(project_id: str | None, label_choice: str, files) -> str:
     dest_dir.mkdir(parents=True, exist_ok=True)
     saved = _extract_images_from_files(files, dest_dir)
     if not saved:
-        return "⚠️ 未偵測到有效圖片（支援 PNG / JPG / BMP / WEBP / TIF 或 ZIP）。"
+        return "⚠️ 未偵測到有效圖片（支援 PNG / JPG / BMP / WEBP / TIF 或 ZIP）。", gr.update()
 
     sync_msg = f"已儲存於本機專案目錄 `projects/{project_id}/data/raw/{category}/{today}/`"
     api, hf_repo = _get_project_hf(project_id)
@@ -444,7 +462,14 @@ def upload_samples(project_id: str | None, label_choice: str, files) -> str:
         except Exception as e:
             sync_msg = f"本機已儲存，但 HF 同步失敗：{e}"
 
-    return f"✅ 成功接收 **{len(saved)}** 張 **{category}** 樣本圖。\n\n- 狀態：{sync_msg}"
+    ok_c, ng_c, auto_c = _count_project_samples(project_id)
+    tot = ok_c + ng_c + auto_c
+    msg = (
+        f"✅ 本批成功接收 **{len(saved)}** 張 **{category}** 樣本圖（上傳框已自動清空，可直接拖入下一批累加）。\n\n"
+        f"- **專案累計樣本**：共 **{tot}** 張（OK `{ok_c}` ｜ NG `{ng_c}` ｜ Auto `{auto_c}`）\n"
+        f"- **狀態**：{sync_msg}"
+    )
+    return msg, gr.update(value=None)
 
 
 def notify_ready(
@@ -1297,7 +1322,10 @@ with gr.Blocks(title="MetaVision AOI 全自動視覺檢測平台") as demo:
 
         with gr.Tabs():
             with gr.Tab("📤 分頁一：訓練樣本上傳區"):
-                gr.Markdown("請選擇圖片類別後，直接拖拉多張圖片或 `.zip` 壓縮檔至此。")
+                gr.Markdown(
+                    "請選擇圖片類別後，拖拉圖片或 `.zip` 壓縮檔至下方區域，**再點擊「⬆️ 開始上傳樣本」寫入專案**。\n"
+                    "> 💡 **多圖上傳提醒**：受限於雲端通道單次傳輸上限，**每次上傳建議 ≤ 80 MB**（約 50～80 張圖或單個 < 80 MB 的 `.zip`）。若圖檔較多請分批拖入並點「⬆️ 開始上傳樣本」，系統會**自動累加保留**並清空上傳框方便續傳！"
+                )
                 sample_label = gr.Radio(
                     choices=[
                         "📦 依檔名自動分類 / 多類別樣本 (Auto)",
@@ -1308,10 +1336,14 @@ with gr.Blocks(title="MetaVision AOI 全自動視覺檢測平台") as demo:
                     label="樣本分類",
                 )
                 sample_files = gr.File(
-                    label="拖拉上傳圖片或 .zip 壓縮檔（支援整批）",
+                    label="拖拉上傳圖片或 .zip 壓縮檔（單次建議 ≤ 80 MB，可分批累加）",
                     file_count="multiple",
                     file_types=["image", ".zip"],
+                    height=220,
                 )
+                with gr.Row():
+                    btn_upload = gr.Button("⬆️ 開始上傳樣本（寫入本批圖檔，可多次累加）", variant="primary")
+                upload_status = gr.Markdown()
                 gr.Markdown("### ⚙️ 目標部署環境與交付形式（供分析師與工程師規劃最終產線交付）")
                 with gr.Row():
                     deploy_os = gr.Dropdown(
@@ -1346,14 +1378,12 @@ with gr.Blocks(title="MetaVision AOI 全自動視覺檢測平台") as demo:
                     lines=4,
                 )
                 with gr.Row():
-                    btn_upload = gr.Button("⬆️ 開始上傳樣本", variant="primary")
                     btn_ready = gr.Button("✅ 我已全部上傳完畢，通知分析師", variant="secondary")
-                upload_status = gr.Markdown()
 
                 btn_upload.click(
                     upload_samples,
                     inputs=[current_project, sample_label, sample_files],
-                    outputs=upload_status,
+                    outputs=[upload_status, sample_files],
                 )
                 btn_ready.click(
                     notify_ready,
@@ -1509,6 +1539,7 @@ with gr.Blocks(title="MetaVision AOI 全自動視覺檢測平台") as demo:
             deploy_lang,
             deploy_format,
             deploy_note,
+            upload_status,
         ],
     )
     btn_logout.click(
