@@ -120,6 +120,7 @@ $env:HF_TOKEN="<若需同步HF才填>"; python d:\AntiGravity\HFAOAIDelivery\app
 - **通知真實外部客戶（官方 `gmail` Plugin CLI —— 鐵則：有進度就主動發信通知客戶！）**：
   - 已獲導演授權直接寄信通知客戶（一般進度信使用 `gmail mutate send --md --body-file ...`；**上線／升版通知信必須使用 `gmail mutate send-with-attachment --html --body-file ... --file ...`**，收件人取自 `projects_registry.json` 之 `email` 欄位）。
   - **觸發里程碑（強制）**：① 開通帳密（`WAITING_UPLOAD`）② 分析師發布確認問題（`WAITING_CLIENT_QA`）③ 規格定案開工訓練（`SPEC_FROZEN` → `CODING`）④ 演算法上線／升版開放盲測（`DEPLOYED`，**隨信附 HTML 評估報告與精選代表性標註成果圖**）⑤ 專案結案交付（`CLOSED`）。
+  - **一鍵直達連結（強制）**：凡須引導客戶登入操作之通知信（開通附 `tab=1`、問答附 `tab=2`、盲測附 `tab=3`），必須使用 `app.build_magic_link(project_id, password, tab=...)` 附上免密一鍵直達連結，並保留帳密作為備援。
 - **系統內部模擬測試 (`aoi_client`)**：直接將網址、帳號、密碼與階段任務透過 Subagent Prompt 或 Desktop Cockpit 傳遞測試。
 
 ### 標準通知文案範本
