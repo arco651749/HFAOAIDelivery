@@ -8,10 +8,13 @@ MetaVision AOI 多專案協作與驗收平台 (Gradio)
   3. 分頁三：線上盲測驗收區 (STATE.json 未上線/結案鎖定 + mtime 快取熱插拔 CODER/detector.py + Excel 報表 + HARDCASE_QUEUE.jsonl)
 """
 
+import hashlib
+import hmac
 import importlib.util
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -19,6 +22,7 @@ import zipfile
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 import cv2
 import gradio as gr
@@ -300,6 +304,30 @@ def _load_ready_defaults(project_id: str) -> tuple[str, str, str, str, str, str,
     return req_text, os_val, comp_val, lang_val, fmt_val, note_val, summary_md
 
 
+def make_magic_token(project_id: str, password: str) -> str:
+    """產生專案專屬且不可逆的 URL 安全自動登入簽章。"""
+    digest = hmac.new(
+        password.encode("utf-8"),
+        f"MetaVisionAOI:{project_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return digest[:24]
+
+
+def build_magic_link(
+    project_id: str,
+    password: str,
+    tab: int | None = None,
+    base_url: str = "https://www.metavisionsystems.com",
+) -> str:
+    """組合一鍵直達登入連結（可指定直接開啟分頁 1 / 2 / 3）。"""
+    token = make_magic_token(project_id, password)
+    url = f"{base_url.rstrip('/')}/?p={quote(project_id, safe='')}&t={token}"
+    if tab in (1, 2, 3):
+        url += f"&tab={tab}"
+    return url
+
+
 def handle_login(project_id: str, password: str):
     pid = (project_id or "").strip()
     pw = (password or "").strip()
@@ -372,6 +400,42 @@ def handle_login(project_id: str, password: str):
         banner_md,
         *ready_vals,
     )
+
+
+def handle_auto_login(request: gr.Request):
+    """支援網址 ?p=<project_id>&t=<token>&tab=<1|2|3> 一鍵自動登入並跳轉分頁。"""
+    params = getattr(request, "query_params", {}) or {}
+    pid = (params.get("p") or "").strip()
+    token = (params.get("t") or "").strip()
+    raw_tab = (params.get("tab") or "").strip()
+    tab_id = int(raw_tab) if raw_tab in ("1", "2", "3") else 1
+
+    if not pid or not token:
+        return (*([gr.update()] * 15), gr.update())
+
+    reg = _load_registry()
+    pw = reg.get(pid, {}).get("password", "") if pid in reg else ""
+    if not pw or not hmac.compare_digest(token, make_magic_token(pid, pw)):
+        return (
+            None,
+            "⚠️ 自動登入連結無效或已失效，請改用帳號密碼手動登入。",
+            gr.update(visible=True),
+            gr.update(visible=False),
+            "",
+            "",
+            "",
+            "",
+            "",
+            DEPLOY_OS_CHOICES[0],
+            DEPLOY_COMPUTE_CHOICES[0],
+            DEPLOY_LANG_CHOICES[0],
+            DEPLOY_FORMAT_CHOICES[0],
+            "",
+            "",
+            gr.update(),
+        )
+
+    return (*handle_login(pid, pw), gr.update(selected=tab_id))
 
 
 def handle_logout(project_id: str | None = None):
@@ -1320,8 +1384,8 @@ with gr.Blocks(title="MetaVision AOI 全自動視覺檢測平台") as demo:
             project_header = gr.Markdown()
             btn_logout = gr.Button("🚪 登出", scale=0)
 
-        with gr.Tabs():
-            with gr.Tab("📤 分頁一：訓練樣本上傳區"):
+        with gr.Tabs() as main_tabs:
+            with gr.Tab("📤 分頁一：訓練樣本上傳區", id=1):
                 gr.Markdown(
                     "請選擇圖片類別後，拖拉圖片或 `.zip` 壓縮檔至下方區域，**再點擊「⬆️ 開始上傳樣本」寫入專案**。\n"
                     "> 💡 **多圖上傳提醒**：受限於雲端通道單次傳輸上限，**每次上傳建議 ≤ 80 MB**（約 50～80 張圖或單個 < 80 MB 的 `.zip`）。若圖檔較多請分批拖入並點「⬆️ 開始上傳樣本」，系統會**自動累加保留**並清空上傳框方便續傳！"
@@ -1399,7 +1463,7 @@ with gr.Blocks(title="MetaVision AOI 全自動視覺檢測平台") as demo:
                     outputs=upload_status,
                 )
 
-            with gr.Tab("💬 分頁二：需求討論與問答確認區 (Discuss)"):
+            with gr.Tab("💬 分頁二：需求討論與問答確認區 (Discuss)", id=2):
                 gr.Markdown("分析師看完樣本後若有需要確認的細節，會顯示在下方；您可以直接文字回覆並附上圖片或文件，所有紀錄皆會自動存檔留存。")
                 btn_refresh_discuss = gr.Button("🔄 重新整理最新問題與紀錄")
                 gr.Markdown("### ❓ 目前待確認問題")
@@ -1430,7 +1494,7 @@ with gr.Blocks(title="MetaVision AOI 全自動視覺檢測平台") as demo:
                     outputs=[reply_status, discuss_questions, discuss_log_view],
                 )
 
-            with gr.Tab("🧪 分頁三：線上盲測驗收區"):
+            with gr.Tab("🧪 分頁三：線上盲測驗收區", id=3):
                 with gr.Row():
                     blind_banner = gr.Markdown()
                     btn_refresh_state = gr.Button("🔄 刷新部署狀態", scale=0)
@@ -1547,6 +1611,28 @@ with gr.Blocks(title="MetaVision AOI 全自動視覺檢測平台") as demo:
         inputs=[current_project],
         outputs=[current_project, login_msg, auth_panel, main_panel],
     )
+    demo.load(
+        handle_auto_login,
+        inputs=None,
+        outputs=[
+            current_project,
+            login_msg,
+            auth_panel,
+            main_panel,
+            project_header,
+            discuss_questions,
+            discuss_log_view,
+            blind_banner,
+            client_req,
+            deploy_os,
+            deploy_compute,
+            deploy_lang,
+            deploy_format,
+            deploy_note,
+            upload_status,
+            main_tabs,
+        ],
+    )
 
 # === FastAPI + 靜態展示圖 (/mv_static，避開 Gradio 內建 /assets) + Remote MCP (/mcp) + AGY Bridge + Gradio ===
 fastapi_app = FastAPI(title="MetaVision AOI Portal & Remote MCP")
@@ -1573,9 +1659,17 @@ def _start_patrol_thread() -> None:
 
 if __name__ == "__main__":
     _start_patrol_thread()
-    uvicorn.run(
-        fastapi_app,
-        host="0.0.0.0",
-        port=SERVER_PORT,
-        log_level="info",
-    )
+    try:
+        _sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        _sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        _sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        _sock.bind(("::", SERVER_PORT))
+        _sock.listen(128)
+        uvicorn.Server(uvicorn.Config(fastapi_app, log_level="info")).run(sockets=[_sock])
+    except OSError:
+        uvicorn.run(
+            fastapi_app,
+            host="0.0.0.0",
+            port=SERVER_PORT,
+            log_level="info",
+        )
